@@ -8,10 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 
 import numpy as np
+import pandas as pd
 
 from .cohort import Cohort
 from .spec import Hypothesis, validate
-from .stats import CoxResult, FitError, KMResult, cox_fit, kaplan_meier, km_separation, rmst
+from .stats import (CoxResult, FitError, KMResult, bootstrap_rmst_diff, cox_fit, kaplan_meier, km_eval, km_separation, rmst)
 
 
 @dataclass
@@ -200,3 +201,215 @@ def _interaction(h: Hypothesis, cohort: Cohort, v: Verdict, time_all, event_all,
     v.hr_joint_treated = float(np.exp(fit.beta[0] + fit.beta[1]))  # subgroup HR on cohort treatment
     v.hr_ratio = float(np.exp(fit.beta[1]))                # treated / alt = exp(δ)
     v.p_interaction = fit.pvalue(1)
+
+
+# ---------------------------------------------------------------------------
+# Treatment-policy verifier: "give the drug to the patients the rule selects, not to the rest"
+# ---------------------------------------------------------------------------
+@dataclass
+class PolicyGate:
+    """Thresholds for the treatment-policy verifier."""
+    min_patients: int = 20          # per subgroup arm (selected/treated, selected/control, …)
+    min_events: int = 10            # events per subgroup arm
+    p_max: float = 0.05             # interaction p threshold for a 'policy' hit
+    p_sub_max: float = 0.01         # the drug must also be clearly effective (or harmful) in the selected group
+    hr_low: float = 0.67            # benefit on the treated drug (HR ≤ hr_low) or harm (HR ≥ hr_high)
+    hr_high: float = 1.5
+    tau: float | None = None        # horizon of the value (cohort units); default = 80 % of follow-up
+    ridge: float = 1e-4
+    n_boot: int = 200               # bootstrap draws for the RMST-difference interval
+    seed: int = 0
+
+
+@dataclass
+class PolicyVerdict:
+    hypothesis: dict
+    key: str
+    kind: str = "treat"
+    tau: float | None = None
+    n_total: int = 0
+    n_total_events: int = 0
+    n_sub: int = 0                  # patients selected by the rule
+    n_comp: int = 0                 # patients not selected
+    events_sub: int = 0
+    events_comp: int = 0
+    deaths_sub: int = 0
+    deaths_comp: int = 0
+    n_sub_treated: int = 0
+    n_sub_control: int = 0
+    events_sub_treated: int = 0
+    events_sub_control: int = 0
+    # subgroup effect: adjusted HR of the drug within the selected patients (treated vs control)
+    hr_sub: float | None = None
+    hr_sub_lo: float | None = None
+    hr_sub_hi: float | None = None
+    p_sub: float | None = None
+    # subgroup × treatment interaction (unadjusted, arm-stratified): HR(selected)/HR(not selected)
+    hr_comp: float | None = None
+    hr_ratio: float | None = None
+    p_interaction: float | None = None
+    # policy value: survival probability at tau if the drug is given iff the rule selects
+    surv_all_treated: float | None = None   # value of "treat everyone"
+    surv_none_treated: float | None = None  # value of "treat no one"
+    value: float | None = None              # value of the rule
+    value_swapped: float | None = None      # value of the opposite rule (treat the complement)
+    gain: float | None = None               # value − surv_all_treated
+    gain_swapped: float | None = None       # value_swapped − surv_all_treated
+    gain_lo: float | None = None            # bootstrap interval of gain
+    gain_hi: float | None = None
+    harm_protected: float | None = None     # gain of the rule vs treating everyone
+    rmst_diff_sub: float | None = None      # RMST(τ) treated − RMST(τ) control within the selected
+    rmst_diff_lo: float | None = None
+    rmst_diff_hi: float | None = None
+    balance: float | None = None            # harmonic-mean balance of patients & events
+    converged: bool = False
+    testable: bool = False
+    hit: str = "none"                       # "none" | "policy"
+    reason: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def compact(self) -> str:
+        if not self.testable:
+            return f"[{self.hit}] n={self.n_sub}/{self.n_comp} {self.reason}"
+        return (f"[{self.hit}] selected {self.n_sub}/{self.n_total} (d={self.deaths_sub}/{self.deaths_comp}) "
+                f"HR_sub={self.hr_sub:.2f} [{self.hr_sub_lo:.2f},{self.hr_sub_hi:.2f}] "
+                f"ratio={self.hr_ratio:.2f} p_int={self.p_interaction:.2g} "
+                f"value={self.value:.3f} (treat-all {self.surv_all_treated:.3f}) gain={self.gain:+.3f}")
+
+
+def _km_at(t: np.ndarray, e: np.ndarray, tau: float) -> float:
+    """Kaplan–Meier survival probability at tau (0 if no events / empty)."""
+    if len(t) == 0:
+        return float("nan")
+    km = kaplan_meier(t, e)
+    return float(km_eval(km, tau))
+
+
+def _policy_value(t: np.ndarray, e: np.ndarray, a: np.ndarray, select: np.ndarray, tau: float) -> float:
+    """G-formula value of the rule 'treat iff select': S(tau | selected, treated) mixed with S(tau | not selected, control)."""
+    s1 = _km_at(t[select & (a == 1)], e[select & (a == 1)], tau)
+    s0 = _km_at(t[~select & (a == 0)], e[~select & (a == 0)], tau)
+    if not np.isfinite(s1) or not np.isfinite(s0):
+        return float("nan")
+    return float(select.mean() * s1 + (~select).mean() * s0)
+
+
+def policy_verify(h: Hypothesis, cohort: Cohort, th: PolicyGate | None = None) -> PolicyVerdict:
+    th = th or PolicyGate()
+    v = PolicyVerdict(hypothesis=h.to_dict(), key=h.key(), kind=h.kind)
+    problems = validate(h, cohort)
+    if problems:
+        v.reason = "; ".join(problems[:3])
+        return v
+    df = cohort.df
+    t_all = df[cohort.time_col].to_numpy(dtype=float)
+    e_all = df[cohort.event_col].to_numpy(dtype=int)
+    a_all = pd.to_numeric(df[h.treated], errors="coerce").fillna(0).to_numpy()
+    if not set(np.unique(a_all)).issubset({0.0, 1.0}):
+        v.reason = f"design column {h.treated!r} must be 0/1"
+        return v
+    a_all = a_all.astype(int)
+    sub_all = cohort.subgroup_mask(h)
+    n = len(df)
+    v.n_total, v.n_total_events = int(n), int(e_all.sum())
+    if len(np.unique(a_all)) < 2:
+        v.reason = "cohort has only one treatment arm"
+        return v
+
+    v.n_sub, v.n_comp = int(sub_all.sum()), int((~sub_all).sum())
+    v.events_sub, v.events_comp = int(e_all[sub_all].sum()), int(e_all[~sub_all].sum())
+    v.deaths_sub, v.deaths_comp = v.events_sub, v.events_comp
+    st, sc = sub_all & (a_all == 1), sub_all & (a_all == 0)
+    ct, cc = ~sub_all & (a_all == 1), ~sub_all & (a_all == 0)
+    v.n_sub_treated, v.n_sub_control = int(st.sum()), int(sc.sum())
+    v.events_sub_treated, v.events_sub_control = int(e_all[st].sum()), int(e_all[sc].sum())
+    counts = {"selected/treated": (v.n_sub_treated, v.events_sub_treated), "selected/control": (v.n_sub_control, v.events_sub_control),
+              "not selected/treated": (int(ct.sum()), int(e_all[ct].sum())), "not selected/control": (int(cc.sum()), int(e_all[cc].sum()))}
+    for nm, (cnt, ev) in counts.items():
+        if cnt < th.min_patients:
+            v.reason = f"cell too small: {nm} has {cnt} patients (need ≥ {th.min_patients})"
+            return v
+        if ev < th.min_events:
+            v.reason = f"too few events: {nm} has {ev} (need ≥ {th.min_events})"
+            return v
+
+    # default horizon: the 60th percentile of observed follow-up (still inside every cell's support)
+    tau = float(th.tau) if th.tau is not None else float(np.quantile(t_all, 0.6))
+    v.tau = tau
+    v.surv_all_treated = _km_at(t_all[a_all == 1], e_all[a_all == 1], tau)
+    v.surv_none_treated = _km_at(t_all[a_all == 0], e_all[a_all == 0], tau)
+    v.value = _policy_value(t_all, e_all, a_all, sub_all, tau)
+    v.value_swapped = _policy_value(t_all, e_all, a_all, ~sub_all, tau)
+    if np.isfinite(v.value) and np.isfinite(v.surv_all_treated):
+        v.gain = float(v.value - v.surv_all_treated)
+        v.gain_swapped = float(v.value_swapped - v.surv_all_treated)
+        v.harm_protected = v.gain
+        # bootstrap interval of the gain over patients
+        rng = np.random.default_rng(th.seed)
+        draws = []
+        for _ in range(th.n_boot):
+            idx = rng.integers(0, n, n)
+            val = _policy_value(t_all[idx], e_all[idx], a_all[idx], sub_all[idx], tau)
+            base = _km_at(t_all[idx][a_all[idx] == 1], e_all[idx][a_all[idx] == 1], tau)
+            if np.isfinite(val) and np.isfinite(base):
+                draws.append(val - base)
+        if len(draws) >= 10:
+            v.gain_lo, v.gain_hi = float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5))
+
+    # ---- subgroup effect: adjusted Cox within the selected patients ----
+    # within-subgroup Cox is stratified by the cohort's strata when they are given (each stratum
+    # keeps its own baseline hazard) and adjusted for numeric covariates
+    rows = sub_all
+    Z = cohort.covar_frame(rows)
+    if cohort.strata:
+        strata_sub = cohort.df.loc[rows, cohort.strata[0]].astype(str).to_numpy()
+    else:
+        strata_sub = None
+    X = np.column_stack([a_all[rows].astype(float), Z])
+    try:
+        fit = cox_fit(t_all[rows], e_all[rows], X, ridge=th.ridge, strata=strata_sub)
+    except FitError as exc:
+        v.reason = f"model failed: {exc}"
+        return v
+    if not fit.converged or not np.all(np.isfinite(fit.se[:1])) or fit.se[0] <= 0:
+        v.reason = "model did not converge"
+        return v
+    v.hr_sub, v.hr_sub_lo, v.hr_sub_hi = fit.hr(0)
+    v.p_sub = float(fit.pvalue(0))
+
+    # ---- subgroup × treatment interaction (arm-stratified, no covariate adjustment) ----
+    b = sub_all.astype(float)
+    X_int = np.column_stack([b, b * a_all.astype(float)])
+    try:
+        inter = cox_fit(t_all, e_all, X_int, strata=a_all, ridge=th.ridge)
+        if inter.converged and np.all(np.isfinite(inter.se[:2])) and np.all(inter.se[:2] > 0):
+            v.hr_comp = float(np.exp(inter.beta[0]))
+            v.hr_ratio = float(np.exp(inter.beta[1]))
+            v.p_interaction = float(inter.pvalue(1))
+    except FitError:
+        pass
+
+    # ---- RMST difference within the selected patients ----
+    try:
+        km1 = kaplan_meier(t_all[st], e_all[st])
+        km0 = kaplan_meier(t_all[sc], e_all[sc])
+        v.rmst_diff_sub = float(rmst(km1, tau) - rmst(km0, tau))
+        v.rmst_diff_lo, v.rmst_diff_hi = bootstrap_rmst_diff(t_all[rows], e_all[rows], a_all[rows], tau=tau,
+                                                             n_boot=th.n_boot, seed=th.seed)
+    except FitError:
+        pass
+
+    ev_s, ev_c = v.events_sub, v.events_comp
+    ev = max(1, ev_s + ev_c)
+    v.balance = float(0.5 * (4 * (v.n_sub / n) * (v.n_comp / n) + 4 * (ev_s / ev) * (ev_c / ev)))
+    v.converged = True
+    v.testable = True
+    if (v.p_interaction is not None and v.p_interaction < th.p_max and v.p_sub is not None and v.p_sub < th.p_sub_max
+            and (v.hr_sub <= th.hr_low or v.hr_sub >= th.hr_high)):
+        # the drug's effect in the selected patients is significant and different from the rest
+        v.hit = "policy"
+    return v
+
+

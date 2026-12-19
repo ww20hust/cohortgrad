@@ -2,7 +2,7 @@
  "A_verdicts": [
   {
    "rule": "CDKN2A == 1",
-   "key": "1018d15bf13f11cb",
+   "key": "d90adc59bc87061d",
    "n_patients": 500,
    "n_sub": 118,
    "n_comp": 382,
@@ -45,7 +45,7 @@
   },
   {
    "rule": "CDKN2A == 1 AND tmb <= 5.0",
-   "key": "b94d2787f78298d5",
+   "key": "9c9854ccceb51c7a",
    "n_patients": 500,
    "n_sub": 62,
    "n_comp": 438,
@@ -88,7 +88,7 @@
   },
   {
    "rule": "RB1 == 1",
-   "key": "46a4a0b55f43d7b9",
+   "key": "3602db14289f0731",
    "n_patients": 500,
    "n_sub": 82,
    "n_comp": 418,
@@ -131,7 +131,7 @@
   },
   {
    "rule": "KRAS == 1 AND gi_cd8 >= 0.6",
-   "key": "aa2416e89a0cee75",
+   "key": "03bcfec8dc9741a7",
    "n_patients": 500,
    "n_sub": 27,
    "n_comp": 473,
@@ -174,7 +174,7 @@
   },
   {
    "rule": "ALK == 1 AND FGFR1 == 1",
-   "key": "253e829bf9d63fec",
+   "key": "3fae74861fc06144",
    "n_patients": 500,
    "n_sub": 19,
    "n_comp": 481,
@@ -217,7 +217,7 @@
   },
   {
    "rule": "CDKN2A == 1 AND tmb <= 5.0 AND FGFR1 == 1",
-   "key": "b37a0bc2c475b15d",
+   "key": "e06c5e7d5cc6946e",
    "n_patients": 500,
    "n_sub": 16,
    "n_comp": 484,
@@ -260,7 +260,7 @@
   },
   {
    "rule": "this_is_not_a_feature == 1",
-   "key": "88b61d5f61f36ee7",
+   "key": "ac96852455f43b4c",
    "n_patients": 0,
    "n_sub": 0,
    "n_comp": 0,
@@ -354,77 +354,77 @@
     "attempts": 50,
     "gated": 6,
     "unique_gated": 6,
-    "hits": 4,
-    "predictive_hits": 0,
-    "hit_rate": 0.08,
-    "predictive_hit_rate": 0.0,
-    "mean_reward": 0.568
-   },
-   {
-    "attempts": 50,
-    "gated": 5,
-    "unique_gated": 5,
-    "hits": 5,
-    "predictive_hits": 0,
-    "hit_rate": 0.1,
-    "predictive_hit_rate": 0.0,
-    "mean_reward": 0.434
-   },
-   {
-    "attempts": 50,
-    "gated": 5,
-    "unique_gated": 5,
-    "hits": 4,
-    "predictive_hits": 0,
-    "hit_rate": 0.08,
-    "predictive_hit_rate": 0.0,
-    "mean_reward": 0.436
-   },
-   {
-    "attempts": 50,
-    "gated": 3,
-    "unique_gated": 3,
-    "hits": 3,
-    "predictive_hits": 0,
-    "hit_rate": 0.06,
-    "predictive_hit_rate": 0.0,
-    "mean_reward": 0.272
-   },
-   {
-    "attempts": 50,
-    "gated": 8,
-    "unique_gated": 8,
     "hits": 6,
     "predictive_hits": 0,
     "hit_rate": 0.12,
     "predictive_hit_rate": 0.0,
-    "mean_reward": 0.789
+    "mean_reward": 0.595
    },
    {
     "attempts": 50,
-    "gated": 13,
-    "unique_gated": 13,
-    "hits": 7,
+    "gated": 4,
+    "unique_gated": 4,
+    "hits": 2,
     "predictive_hits": 0,
-    "hit_rate": 0.14,
+    "hit_rate": 0.04,
     "predictive_hit_rate": 0.0,
-    "mean_reward": 1.198
+    "mean_reward": 0.357
+   },
+   {
+    "attempts": 50,
+    "gated": 4,
+    "unique_gated": 4,
+    "hits": 2,
+    "predictive_hits": 0,
+    "hit_rate": 0.04,
+    "predictive_hit_rate": 0.0,
+    "mean_reward": 0.322
+   },
+   {
+    "attempts": 50,
+    "gated": 6,
+    "unique_gated": 6,
+    "hits": 2,
+    "predictive_hits": 0,
+    "hit_rate": 0.04,
+    "predictive_hit_rate": 0.0,
+    "mean_reward": 0.575
+   },
+   {
+    "attempts": 50,
+    "gated": 5,
+    "unique_gated": 5,
+    "hits": 4,
+    "predictive_hits": 0,
+    "hit_rate": 0.08,
+    "predictive_hit_rate": 0.0,
+    "mean_reward": 0.482
+   },
+   {
+    "attempts": 50,
+    "gated": 6,
+    "unique_gated": 6,
+    "hits": 2,
+    "predictive_hits": 0,
+    "hit_rate": 0.04,
+    "predictive_hit_rate": 0.0,
+    "mean_reward": 0.504
    }
   ],
   "bandit": [
    {
     "attempts": 50,
-    "gated": 5,
-    "unique_gated": 5,
+    "gated": 6,
+    "unique_gated": 6,
     "hits": 4,
     "predictive_hits": 0,
     "hit_rate": 0.08,
     "predictive_hit_rate": 0.0,
-    "mean_reward": 0.471,
+    "mean_reward": 0.555,
     "final_probs": [
-     0.317,
-     0.365,
-     0.318
+     0.31,
+     0.353,
+     0.337
     ]
    },
    {
@@ -459,17 +459,17 @@
    },
    {
     "attempts": 50,
-    "gated": 7,
-    "unique_gated": 7,
+    "gated": 6,
+    "unique_gated": 6,
     "hits": 5,
     "predictive_hits": 0,
     "hit_rate": 0.1,
     "predictive_hit_rate": 0.0,
-    "mean_reward": 0.669,
+    "mean_reward": 0.606,
     "final_probs": [
-     0.35,
-     0.298,
-     0.351
+     0.39,
+     0.308,
+     0.302
     ]
    },
    {
@@ -489,26 +489,26 @@
    },
    {
     "attempts": 50,
-    "gated": 16,
-    "unique_gated": 16,
+    "gated": 17,
+    "unique_gated": 17,
     "hits": 11,
     "predictive_hits": 0,
     "hit_rate": 0.22,
     "predictive_hit_rate": 0.0,
-    "mean_reward": 1.563,
+    "mean_reward": 1.669,
     "final_probs": [
-     0.328,
-     0.389,
-     0.283
+     0.327,
+     0.387,
+     0.286
     ]
    }
   ],
-  "elapsed_s": 15.7,
-  "uniform_mean_hits": 4.83,
-  "uniform_mean_reward": 0.616,
-  "uniform_sd_hits": 1.47,
+  "elapsed_s": 15.8,
+  "uniform_mean_hits": 3.0,
+  "uniform_mean_reward": 0.472,
+  "uniform_sd_hits": 1.67,
   "bandit_mean_hits": 4.67,
-  "bandit_mean_reward": 0.64,
+  "bandit_mean_reward": 0.661,
   "bandit_sd_hits": 3.33
  },
  "C_curve": {
@@ -525,44 +525,44 @@
    0,
    0,
    0,
+   0,
+   0,
    1,
    1,
    2,
    2,
-   3,
-   3,
-   3,
-   3,
-   3,
-   3,
-   4,
-   4,
-   5,
-   5,
-   5,
-   5,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   6,
-   7,
-   7,
-   7,
-   7,
-   7,
-   7,
-   7,
-   7
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2
   ],
   "bandit": [
    0,
@@ -618,7 +618,7 @@
   ]
  },
  "D_predictive": {
-  "key": "cbfa362e94e45db6",
+  "key": "6ee1b719078c849b",
   "n_patients": 1192,
   "n_sub": 422,
   "n_comp": 770,

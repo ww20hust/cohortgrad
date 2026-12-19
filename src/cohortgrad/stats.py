@@ -282,6 +282,127 @@ def km_separation(km1: KMResult, km0: KMResult, horizon: float | None = None) ->
     return float(np.sum(diff * widths) / T)
 
 
+def rmst_difference(km1: KMResult, km0: KMResult, tau: float) -> float:
+    """RMST(τ) of group 1 minus RMST(τ) of group 0 (positive = group 1 lives longer up to τ)."""
+    return rmst(km1, tau) - rmst(km0, tau)
+
+
+def bootstrap_rmst_diff(time, event, group, *, tau: float, n_boot: int = 200, seed: int = 0) -> tuple[float, float]:
+    """Percentile bootstrap interval for the difference in RMST(τ) between group 1 and group 0."""
+    time = np.asarray(time, dtype=float)
+    event = np.asarray(event, dtype=int)
+    g = np.asarray(group).astype(bool)
+    n = len(time)
+    rng = np.random.default_rng(seed)
+    draws = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, n)
+        t, e, b = time[idx], event[idx], g[idx]
+        if not b.any() or b.all():
+            continue
+        try:
+            draws.append(rmst_difference(kaplan_meier(t[b], e[b]), kaplan_meier(t[~b], e[~b]), tau))
+        except FitError:
+            continue
+    if len(draws) < 10:
+        return float("nan"), float("nan")
+    return float(np.percentile(draws, 2.5)), float(np.percentile(draws, 97.5))
+
+
+# ---------------------------------------------------------------------------
+# Binary-outcome models (screening / enrichment verifiers)
+# ---------------------------------------------------------------------------
+@dataclass
+class LogitResult:
+    beta: np.ndarray
+    se: np.ndarray
+    loglik: float
+    converged: bool
+    n: int
+    n_events: int
+
+    def pvalue(self, j: int) -> float:
+        z = self.beta[j] / self.se[j]
+        return float(2.0 * sps.norm.sf(abs(z)))
+
+    def odds_ratio(self, j: int) -> tuple[float, float, float]:
+        se = float(self.se[j])
+        return float(np.exp(self.beta[j])), float(np.exp(self.beta[j] - 1.96 * se)), float(np.exp(self.beta[j] + 1.96 * se))
+
+
+def logit_fit(y, X: np.ndarray | None = None, *, ridge: float = 1e-4, max_iter: int = 60, tol: float = 1e-9) -> LogitResult:
+    """Logistic regression by Newton–Raphson with a small L2 penalty.  X has no intercept column."""
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    if X is None:
+        X = np.zeros((n, 0))
+    X = np.asarray(X, dtype=float)
+    p = X.shape[1]
+    if y.sum() == 0 or y.sum() == n:
+        raise FitError("outcome has no variation")
+    beta = np.zeros(p)
+
+    def evaluate(b):
+        eta = np.clip(X @ b if p else np.zeros(n), -30, 30)
+        pr = 1.0 / (1.0 + np.exp(-eta))
+        ll = float(np.sum(y * np.log(pr + 1e-300) + (1 - y) * np.log(1 - pr + 1e-300)) - 0.5 * ridge * float(np.sum(b ** 2)))
+        g = X.T @ (y - pr) - ridge * b if p else np.zeros(0)
+        w = pr * (1 - pr)
+        I = (X * w[:, None]).T @ X + ridge * np.eye(p) if p else np.zeros((0, 0))
+        return ll, g, I
+
+    ll, g, I = evaluate(beta)
+    converged = p == 0
+    for _ in range(max_iter):
+        if p == 0:
+            break
+        try:
+            step = np.linalg.solve(I, g)
+        except np.linalg.LinAlgError as exc:
+            raise FitError("singular information matrix") from exc
+        if not np.all(np.isfinite(step)):
+            raise FitError("non-finite Newton step")
+        t = 1.0
+        for _ in range(30):
+            cand = beta + t * step
+            ll_new, g_new, I_new = evaluate(cand)
+            if np.isfinite(ll_new) and ll_new >= ll - 1e-12:
+                break
+            t *= 0.5
+        else:
+            raise FitError("line search failed")
+        delta = float(np.max(np.abs(cand - beta)))
+        beta, ll, g, I = cand, ll_new, g_new, I_new
+        if delta < tol:
+            converged = True
+            break
+    try:
+        cov = np.linalg.inv(I) if p else np.zeros((0, 0))
+    except np.linalg.LinAlgError as exc:
+        raise FitError("singular information matrix at the optimum") from exc
+    se = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+    return LogitResult(beta=beta, se=se, loglik=float(ll), converged=converged, n=n, n_events=int(y.sum()))
+
+
+def fisher_exact_greater(a: int, b: int, c: int, d: int) -> float:
+    """One-sided Fisher exact test for [[a, b], [c, d]] (row 1 has the higher rate)."""
+    table = np.array([[a, b], [c, d]], dtype=int)
+    if (table < 0).any():
+        return 1.0
+    return float(sps.fisher_exact(table, alternative="greater")[1])
+
+
+def auc_score(y, score) -> float:
+    """Mann–Whitney AUC of a score for a binary outcome (ties count ½)."""
+    y = np.asarray(y).astype(int)
+    s = np.asarray(score, dtype=float)
+    pos, neg = s[y == 1], s[y == 0]
+    if len(pos) == 0 or len(neg) == 0:
+        return float("nan")
+    diff = pos[:, None] - neg[None, :]
+    return float(((diff > 0).sum() + 0.5 * (diff == 0).sum()) / (len(pos) * len(neg)))
+
+
 # ---------------------------------------------------------------------------
 # log-rank (test-suite cross-check)
 # ---------------------------------------------------------------------------

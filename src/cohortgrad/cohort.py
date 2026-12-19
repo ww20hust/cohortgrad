@@ -43,6 +43,36 @@ def _clean_str(v) -> str:
     return str(v).strip()
 
 
+def column_values(s: pd.Series) -> np.ndarray:
+    """Column as a float array; strings are coerced, missing / unparseable → NaN."""
+    if pd.api.types.is_bool_dtype(s):
+        return s.astype(float).to_numpy()
+    if pd.api.types.is_numeric_dtype(s):
+        return pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
+    txt = s.map(_clean_str).str.lower()
+    txt = txt.where(~txt.isin(MISSING_TOKENS), np.nan)
+    return pd.to_numeric(txt, errors="coerce").to_numpy(dtype=float)
+
+
+def infer_feature(f: str, s: pd.Series) -> FeatureMeta | None:
+    """Learn a feature's type from the data: binary (values ⊆ {0,1}) or continuous (with quantiles)."""
+    x = column_values(s)
+    obs = x[~np.isnan(x)]
+    if obs.size == 0:
+        return None
+    vals = set(np.unique(obs).tolist())
+    if vals <= {0.0, 1.0}:
+        one_rate = float(np.mean(obs == 1.0))
+        # a 0/1 column that is almost always one value is 'near-constant' too, but it is still binary
+        return FeatureMeta(f, "binary", one_rate, (0.0, 1.0), False)
+    qs = tuple(float(q) for q in np.quantile(obs, [0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0]))
+    # near-constant continuous: a single value holds almost all observations (e.g. a lab that is
+    # "not done" for nearly everyone, coded as 0)
+    _, counts = np.unique(obs, return_counts=True)
+    near_const = bool(counts.max() / obs.size > 0.97)
+    return FeatureMeta(f, "continuous", float("nan"), qs, near_const)
+
+
 class Cohort:
     """A verifier-ready real-world cohort."""
 
@@ -86,32 +116,7 @@ class Cohort:
 
     # ---------------- metadata ----------------
     def _infer(self, f: str) -> FeatureMeta | None:
-        s = self.df[f]
-        if pd.api.types.is_bool_dtype(s):
-            s = s.astype(float)
-        if pd.api.types.is_numeric_dtype(s):
-            x = pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
-        else:
-            txt = s.map(_clean_str).str.lower()
-            txt = txt.where(~txt.isin(MISSING_TOKENS), np.nan)
-            num = pd.to_numeric(txt, errors="coerce")
-            x = num.to_numpy(dtype=float)
-        obs = x[~np.isnan(x)]
-        if obs.size == 0:
-            return None
-        vals = set(np.unique(obs).tolist())
-        if vals <= {0.0, 1.0}:
-            return FeatureMeta(f, "binary", float(np.mean(obs == 1.0)), (0.0, 1.0), False)
-        qs = tuple(float(q) for q in np.quantile(obs, [0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0]))
-        # a numeric column whose values are only 0 and 1 is a binary feature whatever its dtype
-        if vals <= {0.0, 1.0}:
-            one_rate = float(np.mean(obs == 1.0))
-            return FeatureMeta(f, "binary", one_rate, (0.0, 1.0), max(one_rate, 1 - one_rate) > 0.97)
-        # near-constant continuous: a single value holds almost all observations (e.g. a lab that is
-        # "not done" for nearly everyone, coded as 0)
-        _, counts = np.unique(obs, return_counts=True)
-        near_const = bool(counts.max() / obs.size > 0.97)
-        return FeatureMeta(f, "continuous", float("nan"), qs, near_const)
+        return infer_feature(f, self.df[f])
 
     def meta(self, f: str) -> FeatureMeta:
         return self._meta[f]
@@ -126,14 +131,7 @@ class Cohort:
     # ---------------- masks ----------------
     def values(self, f: str) -> np.ndarray:
         """Feature column as float array; missing → NaN."""
-        s = self.df[f]
-        if pd.api.types.is_bool_dtype(s):
-            return s.astype(float).to_numpy()
-        if pd.api.types.is_numeric_dtype(s):
-            return pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
-        txt = s.map(_clean_str).str.lower()
-        txt = txt.where(~txt.isin(MISSING_TOKENS), np.nan)
-        return pd.to_numeric(txt, errors="coerce").to_numpy(dtype=float)
+        return column_values(self.df[f])
 
     def condition_mask(self, c: Condition) -> np.ndarray:
         x = self.values(c.feature)

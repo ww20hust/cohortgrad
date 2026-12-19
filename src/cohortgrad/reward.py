@@ -1,4 +1,7 @@
-"""Reward model: turn a Verdict into a scalar in [0, 10] (or 0 when the gate fails).
+"""Reward model: turn a survival ``Verdict`` into a scalar in [0, 10] (or 0 when the gate fails).
+
+Other recommendation kinds (``treat``, ``screen``, ``enrich``) use the same skeleton and weights
+through ``cohortgrad.decision_reward``; ``reward_any`` dispatches by verdict type.
 
 Design goals (and what each term is there to prevent)
 -----------------------------------------------------
@@ -47,6 +50,8 @@ class RewardWeights:
     sep_hi: float = 0.25          # KM separation of 0.25 (area) counts as a full "A" term
     ratio_span: float = 2.0       # HR ratio (treated / control) = ratio_span → full effect part of D
     int_cap: float = 3.0          # −log10 p_interaction ≥ int_cap → full evidence part of D
+    # decision rewards (screen / enrich / treat)
+    screen_lr_cap: float = 5.0    # LR+ of 5 counts as a full rule-in yield in the screen reward
     max_reward: float = 10.0
 
 
@@ -83,6 +88,11 @@ def _clip01(x: float) -> float:
 def reward(v: Verdict, trace: Trace | None = None, w: RewardWeights | None = None) -> RewardBreakdown:
     trace = trace or Trace()
     w = w or RewardWeights()
+
+    # a hypothesis of another kind (treat / screen / enrich) is not scored by the survival reward
+    kind = (v.hypothesis or {}).get("kind", "subgroup")
+    if kind != "subgroup":
+        return RewardBreakdown(0.0, 0, reason=f"rule kind {kind!r} is scored by its own verifier, not by the survival reward")
 
     # ---- G1: gate ----
     if v.hr is None or v.p is None or not v.converged:
