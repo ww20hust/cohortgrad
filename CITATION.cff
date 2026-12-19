@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+title: "CohortGrad: verifiable cohort rewards for hypothesis optimization"
+message: "If you use this code, please cite the repository."
+type: software
+authors:
+  - alias: ww20hust
+repository-code: "https://github.com/ww20hust/cohortgrad"
+license: MIT
+version: 0.1.0
+date-released: "2026-12-20"
